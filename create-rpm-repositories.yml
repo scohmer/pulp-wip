@@ -1,0 +1,142 @@
+---
+- name: Create RPM Repositories with Full Component Structure
+  hosts: localhost
+  vars_files:
+    - vars/rpm_repositories.yml
+  become: yes
+  tasks:
+  - name: Get existing RPM remotes
+    pulp.squeezer.rpm_remote:
+      pulp_url: "{{ pulp_url }}"
+      username: "{{ pulp_username }}"
+      password: "{{ pulp_password }}"
+    register: existing_remotes
+
+  - name: Get existing RPM repositories
+    pulp.squeezer.rpm_repository:
+      pulp_url: "{{ pulp_url }}"
+      username: "{{ pulp_username }}"
+      password: "{{ pulp_password }}"
+    register: existing_repositories
+
+  - name: Create full repository combinations
+    set_fact:
+      repo_combinations: |
+        [
+          {% for distro_name, distro_data in rpm_repositories.items() %}
+            {% for version, version_data in distro_data.versions.items() %}
+              {% for component in version_data.components %}
+                {% for arch in distro_data.arches %}
+                  {% for sub_comp in distro_data.sub_component %}
+                    {
+                      "distro": "{{ distro_name }}",
+                      "version": "{{ version }}",
+                      "component": "{{ component }}",
+                      "arch": "{{ arch }}",
+                      "sub_component": "{{ sub_comp }}",
+                      "base_url": "{{ distro_data.distro_base_url }}"
+                    },
+                  {% endfor %}
+                {% endfor %}
+              {% endfor %}
+            {% endfor %}
+          {% endfor %}
+        ]
+    run_once: true
+
+  - name: Create RPM remotes for each combination
+    pulp.squeezer.rpm_remote:
+      name: "{{ item.distro }}_{{ item.version }}_{{ item.component }}_{{ item.arch }}_{{ item.sub_component }}_remote"
+      url: "{% if item.distro == 'rocky' %}{{ item.base_url }}{{ item.version }}/{{ item.component }}/{{ item.arch }}/{{ item.sub_component }}/{% else %}{{ item.base_url }}{{ item.version }}/{{ item.version }}/{{ item.arch }}/{{ item.component }}/{{ item.sub_component }}/{% endif %}"
+      pulp_url: "{{ pulp_url }}"
+      username: "{{ pulp_username }}"
+      password: "{{ pulp_password }}"
+      policy: "immediate"
+      total_timeout: 900
+      client_cert: "{{ lookup('file', rhel_client_cert) if item.distro == 'rhel' else omit }}"
+      client_key: "{{ lookup('file', rhel_client_key) if item.distro == 'rhel' else omit }}"
+      ca_cert: "{{ lookup('file', rhel_ca_cert) if item.distro == 'rhel' else omit }}"
+      tls_validation: "{{ false if item.distro == 'rhel' else omit }}"
+      state: present
+    loop: "{{ repo_combinations }}"
+    ignore_errors: true
+    register: remote_results
+    when: (item.distro + '_' + item.version|string + '_' + item.component + '_' + item.arch + '_' + item.sub_component + '_remote') not in (existing_remotes.remotes | map(attribute='name') | list)
+
+  - name: Update existing RHEL remotes with certificate configuration
+    pulp.squeezer.rpm_remote:
+      name: "{{ item.distro }}_{{ item.version }}_{{ item.component }}_{{ item.arch }}_{{ item.sub_component }}_remote"
+      url: "{{ item.base_url }}{{ item.version }}/{{ item.version }}/{{ item.arch }}/{{ item.component }}/{{ item.sub_component }}/"
+      pulp_url: "{{ pulp_url }}"
+      username: "{{ pulp_username }}"
+      password: "{{ pulp_password }}"
+      policy: "immediate"
+      total_timeout: 900
+      client_cert: "{{ lookup('file', rhel_client_cert) }}"
+      client_key: "{{ lookup('file', rhel_client_key) }}"
+      ca_cert: "{{ lookup('file', rhel_ca_cert) }}"
+      tls_validation: false
+      state: present
+    loop: "{{ repo_combinations }}"
+    ignore_errors: true
+    register: remote_update_results
+    when:
+      - item.distro == 'rhel'
+      - (item.distro + '_' + item.version|string + '_' + item.component + '_' + item.arch + '_' + item.sub_component + '_remote') in (existing_remotes.remotes | map(attribute='name') | list)
+
+  - name: Create RPM repositories for each combination
+    pulp.squeezer.rpm_repository:
+      name: "{{ item.distro }}_{{ item.version }}_{{ item.component }}_{{ item.arch }}_{{ item.sub_component }}_repository"
+      pulp_url: "{{ pulp_url }}"
+      username: "{{ pulp_username }}"
+      password: "{{ pulp_password }}"
+      remote: "{{ item.distro }}_{{ item.version }}_{{ item.component }}_{{ item.arch }}_{{ item.sub_component }}_remote"
+      autopublish: true
+      retain_repo_versions: 2
+      description: "{{ item.distro | title }} {{ item.version }} {{ item.component }} ({{ item.arch }}/{{ item.sub_component }})"
+      state: present
+    loop: "{{ repo_combinations }}"
+    ignore_errors: true
+    register: repository_results
+    when: (item.distro + '_' + item.version|string + '_' + item.component + '_' + item.arch + '_' + item.sub_component + '_repository') not in (existing_repositories.repositories | map(attribute='name') | list)
+
+  - name: Report remote creation results
+    debug:
+      msg:
+        - "Remote: {{ item.item.distro }}_{{ item.item.version }}_{{ item.item.component }}_{{ item.item.arch }}_{{ item.item.sub_component }}_remote"
+        - "Status: {{ 'Success' if not item.failed else 'Failed' }}"
+        - "URL: {% if item.item.distro == 'rocky' %}{{ item.item.base_url }}{{ item.item.version }}/{{ item.item.component }}/{{ item.item.arch }}/{{ item.item.sub_component }}/{% else %}{{ item.item.base_url }}{{ item.item.version }}/{{ item.item.version }}/{{ item.item.arch }}/{{ item.item.component }}/{{ item.item.sub_component }}/{% endif %}"
+        - "{{ item.msg if item.failed else 'Created successfully' }}"
+    loop: "{{ remote_results.results | default([]) }}"
+    when: item is not skipped
+
+  - name: Report remote update results
+    debug:
+      msg:
+        - "Remote: {{ item.item.distro }}_{{ item.item.version }}_{{ item.item.component }}_{{ item.item.arch }}_{{ item.item.sub_component }}_remote"
+        - "Status: {{ 'Success' if not item.failed else 'Failed' }}"
+        - "{{ item.msg if item.failed else 'Updated successfully with new certificates' }}"
+    loop: "{{ remote_update_results.results | default([]) }}"
+    when: item is not skipped
+
+  - name: Report repository creation results
+    debug:
+      msg:
+        - "Repository: {{ item.item.distro }}_{{ item.item.version }}_{{ item.item.component }}_{{ item.item.arch }}_{{ item.item.sub_component }}_repository"
+        - "Status: {{ 'Success' if not item.failed else 'Failed' }}"
+        - "{{ item.msg if item.failed else 'Created successfully' }}"
+    loop: "{{ repository_results.results | default([]) }}"
+    when: item is not skipped
+
+  - name: Summary of RPM remotes and repositories
+    debug:
+      msg:
+        - "=== SUMMARY ==="
+        - "Total combinations to create: {{ repo_combinations | length }}"
+        - "Existing remotes: {{ existing_remotes.remotes | length }}"
+        - "Existing repositories: {{ existing_repositories.repositories | length }}"
+        - "Remotes created: {{ remote_results.results | default([]) | rejectattr('skipped', 'defined') | list | length }}"
+        - "Remotes updated: {{ remote_update_results.results | default([]) | rejectattr('skipped', 'defined') | list | length }}"
+        - "Repositories created: {{ repository_results.results | default([]) | rejectattr('skipped', 'defined') | list | length }}"
+        - "Remote failures: {{ remote_results.results | default([]) | selectattr('failed', 'defined') | selectattr('failed') | list | length }}"
+        - "Repository failures: {{ repository_results.results | default([]) | selectattr('failed', 'defined') | selectattr('failed') | list | length }}"

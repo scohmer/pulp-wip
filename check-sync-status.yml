@@ -1,0 +1,42 @@
+---
+- name: Check Repository Sync Status
+  hosts: localhost
+  vars:
+    pulp_url: "http://localhost:8080"
+    pulp_username: "admin"
+    pulp_password: "password"
+  become: yes
+  tasks:
+  - name: Read list of rpm repositories from api server
+    pulp.squeezer.rpm_repository:
+      pulp_url: "{{ pulp_url }}"
+      username: "{{ pulp_username }}"
+      password: "{{ pulp_password }}"
+    register: rpm_repositories
+
+  - name: Read list of deb repositories from api server
+    pulp.squeezer.deb_repository:
+      pulp_url: "{{ pulp_url }}"
+      username: "{{ pulp_username }}"
+      password: "{{ pulp_password }}"
+    register: deb_repositories
+
+  - name: Set combined repositories list
+    set_fact:
+      all_repositories: "{{ (rpm_repositories.repositories | default([])) + (deb_repositories.repositories | default([])) }}"
+
+  - name: Filter completed syncs (version > 0)
+    set_fact:
+      completed_repositories: "{{ all_repositories | selectattr('latest_version_href', 'defined') | selectattr('latest_version_href', 'search', '/versions/[1-9]') | list }}"
+
+  - name: Display Summary Header
+    debug:
+      msg: |
+
+        Summary:
+        ====================
+        Repository syncs completed: {{ completed_repositories | length }} out of {{ all_repositories | length }}
+        Repository names:
+        {% for repo in completed_repositories %}
+        {{ repo.name }}
+        {% endfor %}

@@ -1,0 +1,67 @@
+---
+pulp_url: "http://localhost:8080"
+pulp_username: "admin"
+pulp_password: "password"
+
+# RHEL entitlement certificates (local paths where Ansible runs)
+rhel_client_cert: "{{ playbook_dir }}/rhel-certificates/client_cert.pem"
+rhel_client_key: "{{ playbook_dir }}/rhel-certificates/client_key.pem"
+rhel_ca_cert: "{{ playbook_dir }}/rhel-certificates/ca_cert.pem"
+
+rpm_repositories:
+  rocky:
+    distro_base_url: "https://dl.rockylinux.org/pub/rocky/"
+    arches:
+      - x86_64
+    sub_component:
+      - os
+    versions:
+      8:
+        components:
+          - BaseOS
+          - AppStream
+          - Devel
+          - PowerTools
+          - HighAvailability
+      9:
+        components:
+          - BaseOS
+          - AppStream
+          - CRB
+          - HighAvailability
+      10:
+        components:
+          - BaseOS
+          - AppStream
+          - CRB
+          - HighAvailability
+  rhel:
+    distro_base_url: "https://cdn.redhat.com/content/dist/rhel"
+    arches:
+      - x86_64
+    sub_component:
+      - os
+    versions:
+      8:
+        components:
+          - baseos
+          - appstream
+          - codeready-builder
+          - supplementary
+          - resilientstorage
+          - highavailability
+      9:
+        components:
+          - baseos
+          - appstream
+          - codeready-builder
+          - supplementary
+          - resilientstorage
+          - highavailability
+      10:
+        components:
+          - baseos
+          - appstream
+          - codeready-builder
+          - supplementary
+          - highavailability

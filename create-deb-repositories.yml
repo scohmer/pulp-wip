@@ -1,0 +1,114 @@
+---
+- name: Create DEB Repositories and Remotes in Pulp
+  hosts: localhost
+  become: yes
+  vars_files:
+    - vars/deb_repositories.yml
+
+  tasks:
+  - name: Get existing DEB remotes
+    pulp.squeezer.deb_remote:
+      pulp_url: "{{ pulp_url }}"
+      username: "{{ pulp_username }}"
+      password: "{{ pulp_password }}"
+      validate_certs: false
+    register: existing_remotes
+
+  - name: Get existing DEB repositories
+    pulp.squeezer.deb_repository:
+      pulp_url: "{{ pulp_url }}"
+      username: "{{ pulp_username }}"
+      password: "{{ pulp_password }}"
+      validate_certs: false
+    register: existing_repositories
+
+  - name: Generate repository combinations
+    set_fact:
+      repo_combinations: >-
+        {%- set combinations = [] -%}
+        {%- for distro_item in deb_repositories | dict2items -%}
+          {%- set distro_name = distro_item.key -%}
+          {%- set distro_data = distro_item.value -%}
+          {%- for version in distro_data.distro_version -%}
+            {%- for component in distro_data.distro_component -%}
+              {%- for architecture in distro_data.distro_architecture -%}
+                {%- set _ = combinations.append({
+                  'distro': distro_name,
+                  'version': version,
+                  'component': component,
+                  'architecture': architecture,
+                  'base_url': distro_data.distro_base_url,
+                  'remote_name': distro_name ~ '_' ~ architecture ~ '_' ~ version ~ '_' ~ component ~ '_remote',
+                  'repository_name': distro_name ~ '_' ~ architecture ~ '_' ~ version ~ '_' ~ component ~ '_repository'
+                }) -%}
+              {%- endfor -%}
+            {%- endfor -%}
+          {%- endfor -%}
+        {%- endfor -%}
+        {{ combinations }}
+
+  - name: Create DEB remotes for each combination
+    pulp.squeezer.deb_remote:
+      name: "{{ item.remote_name }}"
+      url: "{{ item.base_url }}"
+      pulp_url: "{{ pulp_url }}"
+      username: "{{ pulp_username }}"
+      password: "{{ pulp_password }}"
+      distributions: "{{ item.version }}"
+      components: "{{ item.component }}"
+      architectures: "all {{ item.architecture }}"
+      sync_installer: true
+      sync_sources: true
+      sync_udebs: true
+      policy: "immediate"
+      state: present
+      validate_certs: false
+    loop: "{{ repo_combinations }}"
+    ignore_errors: true
+    register: remote_results
+    when: item.remote_name not in (existing_remotes.remotes | map(attribute='name') | list)
+
+  - name: Create DEB repositories for each combination
+    pulp.squeezer.deb_repository:
+      name: "{{ item.repository_name }}"
+      pulp_url: "{{ pulp_url }}"
+      username: "{{ pulp_username }}"
+      password: "{{ pulp_password }}"
+      remote: "{{ item.remote_name }}"
+      description: "{{ item.distro | title }} {{ item.version }} {{ item.component }} {{ item.architecture }} - {{ item.base_url }}"
+      state: present
+      validate_certs: false
+    loop: "{{ repo_combinations }}"
+    ignore_errors: true
+    register: repository_results
+    when: item.repository_name not in (existing_repositories.repositories | map(attribute='name') | list)
+
+  - name: Report remote creation results
+    debug:
+      msg:
+        - "Remote: {{ item.item.remote_name }}"
+        - "Status: {{ 'Success' if not item.failed else 'Failed' }}"
+        - "{{ item.msg if item.failed else 'Created successfully' }}"
+    loop: "{{ remote_results.results | default([]) }}"
+    when: item is not skipped
+
+  - name: Report repository creation results
+    debug:
+      msg:
+        - "Repository: {{ item.item.repository_name }}"
+        - "Status: {{ 'Success' if not item.failed else 'Failed' }}"
+        - "{{ item.msg if item.failed else 'Created successfully' }}"
+    loop: "{{ repository_results.results | default([]) }}"
+    when: item is not skipped
+
+  - name: Summary of remotes and repositories
+    debug:
+      msg:
+        - "=== SUMMARY ==="
+        - "Total combinations generated: {{ repo_combinations | length }}"
+        - "Existing remotes: {{ existing_remotes.remotes | length }}"
+        - "Existing repositories: {{ existing_repositories.repositories | length }}"
+        - "Remotes created: {{ remote_results.results | default([]) | rejectattr('skipped', 'defined') | list | length }}"
+        - "Repositories created: {{ repository_results.results | default([]) | rejectattr('skipped', 'defined') | list | length }}"
+        - "Remote failures: {{ remote_results.results | default([]) | selectattr('failed', 'defined') | selectattr('failed') | list | length }}"
+        - "Repository failures: {{ repository_results.results | default([]) | selectattr('failed', 'defined') | selectattr('failed') | list | length }}"

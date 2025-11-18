@@ -1,0 +1,66 @@
+---
+- name: Sync all Pulp repositories
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - vars/main.yml
+
+  tasks:
+    - name: Get all RPM repositories from Pulp API
+      pulp.squeezer.rpm_repository:
+        pulp_url: "{{ pulp_url }}"
+        username: "{{ pulp_username }}"
+        password: "{{ pulp_password }}"
+      register: rpm_repos
+
+    - name: Get all DEB repositories from Pulp API
+      pulp.squeezer.deb_repository:
+        pulp_url: "{{ pulp_url }}"
+        username: "{{ pulp_username }}"
+        password: "{{ pulp_password }}"
+      register: deb_repos
+
+    - name: Sync all RPM repositories
+      pulp.squeezer.rpm_sync:
+        pulp_url: "{{ pulp_url }}"
+        username: "{{ pulp_username }}"
+        password: "{{ pulp_password }}"
+        repository: "{{ item.name }}"
+        skip_types: "{{ ['treeinfo'] if 'rocky' in item.name | lower else [] }}"
+      loop: "{{ rpm_repos.repositories }}"
+      when: rpm_repos.repositories | default([]) | length > 0
+      async: 43200
+      poll: 0
+      register: rpm_sync_jobs
+
+    - name: Sync all DEB repositories
+      pulp.squeezer.deb_sync:
+        pulp_url: "{{ pulp_url }}"
+        username: "{{ pulp_username }}"
+        password: "{{ pulp_password }}"
+        repository: "{{ item.name }}"
+      loop: "{{ deb_repos.repositories }}"
+      when: deb_repos.repositories | default([]) | length > 0
+      async: 43200
+      poll: 0
+      register: deb_sync_jobs
+
+    - name: Wait for RPM syncs to complete
+      ansible.builtin.async_status:
+        jid: "{{ item.ansible_job_id }}"
+      loop: "{{ rpm_sync_jobs.results }}"
+      when: item.ansible_job_id is defined
+      register: rpm_sync_results
+      until: rpm_sync_results.finished
+      retries: 4320
+      delay: 10
+
+    - name: Wait for DEB syncs to complete
+      ansible.builtin.async_status:
+        jid: "{{ item.ansible_job_id }}"
+      loop: "{{ deb_sync_jobs.results }}"
+      when: item.ansible_job_id is defined
+      register: deb_sync_results
+      until: deb_sync_results.finished
+      retries: 4320
+      delay: 10

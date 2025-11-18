@@ -1,0 +1,32 @@
+---
+- name: Read DEB Repositories
+  hosts: localhost
+  vars:
+    pulp_url: "http://localhost:8080"
+    pulp_username: "admin"
+    pulp_password: "password"
+    deb_repositories:
+      - ubuntu_jammy_main_amd64
+      - ubuntu_focal_main_amd64
+      - debian_bookworm_main_amd64
+      - kali_kali-rolling_main_amd64
+  become: yes
+  tasks:
+  - name: Read list of deb repositories from api server
+    pulp.squeezer.deb_repository:
+      pulp_url: "{{ pulp_url }}"
+      username: "{{ pulp_username }}"
+      password: "{{ pulp_password }}"
+    register: repo_status
+  - name: Read list of deb remotes from api server
+    pulp.squeezer.deb_remote:
+      pulp_url: "{{ pulp_url }}"
+      username: "{{ pulp_username }}"
+      password: "{{ pulp_password }}"
+    register: remote_status
+  - name: Report pulp deb repositories
+    debug:
+      var: repo_status
+  - name: Report pulp deb remotes
+    debug:
+      var: remote_status

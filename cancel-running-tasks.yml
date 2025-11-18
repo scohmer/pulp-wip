@@ -1,0 +1,34 @@
+---
+- name: Cancel all running Pulp tasks
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - vars/main.yml
+
+  tasks:
+    - name: Get all running tasks
+      ansible.builtin.uri:
+        url: "{{ pulp_url }}/pulp/api/v3/tasks/?state=running"
+        user: "{{ pulp_username }}"
+        password: "{{ pulp_password }}"
+        force_basic_auth: true
+        method: GET
+      register: running_tasks
+
+    - name: Cancel all running tasks
+      ansible.builtin.uri:
+        url: "{{ pulp_url }}{{ item.pulp_href }}"
+        user: "{{ pulp_username }}"
+        password: "{{ pulp_password }}"
+        force_basic_auth: true
+        method: PATCH
+        body_format: json
+        body:
+          state: "canceled"
+        status_code: [200, 202]
+      loop: "{{ running_tasks.json.results }}"
+      when: running_tasks.json.results | length > 0
+
+    - name: Display cancellation summary
+      ansible.builtin.debug:
+        msg: "Canceled {{ running_tasks.json.results | length }} running task(s)"
